@@ -2,7 +2,7 @@
 name: F2FS Common V2 recognition qualification
 on:
   push:
-    branches: [main]
+    branches: [main, qualification/46-filesystems]
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,6 +39,7 @@ jobs:
           sha256sum build/foreign.img > build/before
           build/test_f2fs ./build/F2FS.so build/foreign.img
           sha256sum -c build/before
+          python3 tests/inspect_geometry.py build/foreign.img
           mkdir -p build/tree/sub
           dd if=/dev/urandom of=build/tree/proof.bin bs=33001 count=1 status=none
           printf hello > build/tree/sub/note.txt
@@ -46,6 +47,7 @@ jobs:
           sha256sum build/foreign.img > build/populated-before
           build/test_f2fs ./build/F2FS.so build/foreign.img build/tree/proof.bin
           sha256sum -c build/populated-before
+          python3 tests/inspect_geometry.py build/foreign.img
       - name: Sanitizer qualification
         run: |
           make clean
