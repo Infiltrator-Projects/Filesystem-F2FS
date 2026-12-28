@@ -53,7 +53,7 @@ int main(int argc,char **argv){
  IfsFsModuleApiEntryV2 get=(IfsFsModuleApiEntryV2)dlsym(lib,IFS_FS_COMMON_EXPORT_V2);assert(get);
  const IfsFsModuleApiV2*a=get();assert(ifs_fs_api_v2_valid(a,"f2fs"));
  const IfsFsCoreOpsV2*core=(const void*)ifs_fs_group_v2(a,IFS_FS_GROUP_CORE);
- assert(core&&core->mount&&core->read&&!core->write&&ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG));
+ assert(core&&core->mount&&core->read&&core->write&&core->create&&ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG));
  struct context c={.fd=-1,.bytes=SIZE};
  if(argc>=3){struct stat st;c.fd=open(argv[2],O_RDONLY);assert(c.fd>=0&&!fstat(c.fd,&st)&&st.st_size>0);c.bytes=(uint64_t)st.st_size;}
  else {image=calloc(1,SIZE);assert(image);}
@@ -67,6 +67,7 @@ int main(int argc,char **argv){
    h.capabilities|=IFS_FS_HOST_EXCLUSIVE;int rc=core->mount(&h,&v,&info);
    if(rc)fprintf(stderr,"F2FS offline mount: %d\n",rc);
    assert(rc==0&&v&&info.block_bytes==4096&&info.free_bytes>0);
+   assert(core->write(v,"/proof.bin",0,"X",1)==IFS_FS_ACCESS);
    check_reader_lifetime(core, &h);
    char name[256];IfsFsEntryV2 e={.structure_bytes=sizeof(e),.name=name,.name_capacity=sizeof(name)};
    assert(core->stat(v,"/",&e)==0&&e.type==IFS_FS_ENTRY_DIRECTORY);
