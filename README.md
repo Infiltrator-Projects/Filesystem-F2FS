@@ -13,7 +13,7 @@
 - Treat any discovered incompatibility as a defect, even after a stable release. Keep implementation completion, original-system interoperability and release status distinct; explicitly record unverified scope and do not claim full compatibility before it is demonstrated.
 
 
-Version 0.2 adds offline formatting and file mutation on conventional single-device F2FS volumes. The writer accepts 128 MiB through 2 GiB in 2 MiB increments, 512 or 4096 byte host sectors and 4 KiB filesystem blocks. The supported layout has a single root directory, 20 regular files, 63-byte printable ASCII names, 64 MiB per file and up to 48 runs per file.
+Version 0.2 adds offline formatting and file mutation on conventional single-device F2FS volumes. The writer accepts 128 MiB through 2 GiB in 2 MiB increments, 512 or 4096 byte host sectors and 4 KiB filesystem blocks. The root directory allocates eight-byte name slots by encoded length. Printable ASCII names can be up to 255 bytes. Inode, direct and indirect nodes share the active NAT page. File size depends on available data and metadata space, with 48 runs per file.
 
 The reader follows inode data, direct nodes and both single-indirect trees. Writes require a durable exclusive host and exact agreement between the mounted namespace, checkpoint accounting, NAT, SIT, reverse ownership summaries and node identities. File replacement allocates fresh blocks. A new checkpoint pair becomes eligible only after its shadow metadata, data and summaries reach durable storage. Explicit recovery rebuilds an incomplete alternate checkpoint from the surviving generation.
 

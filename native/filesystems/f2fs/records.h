@@ -12,7 +12,7 @@ static int records(const Volume *v,const State *s,const Image *m,int verify)
     rc=page_io(v,m->data,page,verify);if(rc)return rc;
     for(unsigned k=0;k<=FILES;k++){
         const File *f=k?s->file+k-1:NULL;if(f&&!f->len)continue;
-        unsigned id=f?ino(k-1):3,n=f?blocks(f->size):1,d=dnodes(n);
+        unsigned id=f?f->nid[0]:3,n=f?blocks(f->size):1,d=dnodes(n);
         clear_bytes(page,B);
         p16(page,f?0100644:0040755);p32(page+12,f?1:2);p64(page+16,f?f->size:B);
         p64(page+24,1+n+d+(d>2));
@@ -22,22 +22,22 @@ static int records(const Volume *v,const State *s,const Image *m,int verify)
         else{
             p32(page+84,3);p32(page+88,f->len);copy_bytes(page+92,f->name,f->len);
             for(unsigned j=0;j<n&&j<923;j++)p32(page+360+j*4,ptr_at(f,j));
-            for(unsigned j=0;j<d&&j<2;j++)p32(page+4052+4*j,dnid(id,j));
-            if(d>2)p32(page+4060,id+3);
+            for(unsigned j=0;j<d&&j<2;j++)p32(page+4052+4*j,dnid(f,j));
+            if(d>2)p32(page+4060,f->nid[3]);
         }
         footer(s,m,page,id,id,0);
         rc=page_io(v,m->nodes_at+id-3,page,verify);if(rc)return rc;
         if(d>2){
             clear_bytes(page,B);
-            for(unsigned j=2;j<d;j++)p32(page+(j-2)*4,dnid(id,j));
-            footer(s,m,page,id+3,id,3);
-            rc=page_io(v,m->nodes_at+id,page,verify);if(rc)return rc;
+            for(unsigned j=2;j<d;j++)p32(page+(j-2)*4,dnid(f,j));
+            footer(s,m,page,f->nid[3],id,3);
+            rc=page_io(v,m->nodes_at+f->nid[3]-3,page,verify);if(rc)return rc;
         }
         for(unsigned j=0;j<d;j++){
-            unsigned start=923+j*1018,nid=dnid(id,j);
+            unsigned start=923+j*1018,nid=dnid(f,j);
             clear_bytes(page,B);
             for(unsigned a=0;a<1018&&start+a<n;a++)p32(page+4*a,ptr_at(f,start+a));
-            footer(s,m,page,nid,id,nid-id);
+            footer(s,m,page,nid,id,node_offset(j));
             rc=page_io(v,m->nodes_at+nid-3,page,verify);if(rc)return rc;
         }
     }
@@ -55,7 +55,7 @@ static int summaries(const Volume *v,const State *s,int verify)
 {
     uint8_t page[B];
     for(unsigned i=0;i<FILES;i++){
-        const File *f=s->file+i;unsigned logical=0,id=ino(i);
+        const File *f=s->file+i;unsigned logical=0,id=f->nid[0];
         for(unsigned j=0;j<f->count;j++){
             unsigned b=f->run[j].at,left=f->run[j].n;
             while(left){
@@ -64,7 +64,7 @@ static int summaries(const Volume *v,const State *s,int verify)
                 int changed=page[4091]!=0;page[4091]=0;
                 for(unsigned k=0;k<n;k++,logical++){
                     uint8_t *p=page+7*(off+k);
-                    unsigned node_id=logical<923?id:dnid(id,(logical-923)/1018);
+                    unsigned node_id=logical<923?id:dnid(f,(logical-923)/1018);
                     unsigned slot=logical<923?logical:(logical-923)%1018;
                     if(le32(p)!=node_id||p[4]||le16(p+5)!=slot){
                         changed=1;p32(p,node_id);p[4]=0;p16(p+5,slot);

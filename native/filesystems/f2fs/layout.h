@@ -7,13 +7,15 @@
  * and the F2FS directory hash (lib/libf2fs.c, GPL-2.0-or-later).
  */
 enum { SEG=512, CP=512, SIT=1536, NAT=2560, SSA=3584, MAIN=4608,
-       FILES=20, STRIDE=20, RUNS=48, NAME_LIMIT=63, MAX_DATA=16384,
+       FILES=(B-2384)/8-2, RUNS=48, NAME_LIMIT=255, NIDS=B/9,
+       MAX_DATA=923+(NIDS-6)*1018,
        MAX_SEG=1015, FIRST=MAIN+10*SEG, SPARE=8, SIT_PAGES=19 };
 typedef struct {unsigned at,n;} Run;
 typedef struct {
     char name[NAME_LIMIT+1];
     unsigned len,size,count,stamp;
     Run run[RUNS];
+    uint16_t nid[NIDS]; /* native node offset -> persistent node identifier */
 } File;
 typedef struct {
     unsigned total,segments,end,created,sector_log,bank;
@@ -46,9 +48,45 @@ static int page_io(const Volume *v,unsigned block,const uint8_t *page,int verify
     return 0;
 }
 static unsigned blocks(unsigned size){return (size+B-1)/B;}
-static unsigned ino(unsigned i){return 4+i*STRIDE;}
 static unsigned dnodes(unsigned n){return n<=923?0:(n-923+1017)/1018;}
-static unsigned dnid(unsigned id,unsigned d){return id+d+1+(d>=2);}
+static unsigned node_offset(unsigned d){return d+1+(d>=2);}
+static unsigned dnid(const File *f,unsigned d){return f->nid[node_offset(d)];}
+/* Keep all existing identifiers, including those assigned by earlier
+ * versions. This preserves owners in the previous checkpoint's summaries. */
+static int node_table(State *s,int assign)
+{
+    uint8_t used[NIDS]={0};
+    unsigned room=FILES;
+    for(unsigned i=0;i<FILES;i++){
+        File *f=s->file+i;
+        if(!f->len)continue;
+        unsigned slots=(f->len+7)/8;
+        if(slots>room||blocks(f->size)>MAX_DATA)return IFS_FS_NO_SPACE;
+        room-=slots;
+        unsigned d=dnodes(blocks(f->size)),count=1+d+(d>2);
+        for(unsigned j=0;j<count;j++){
+            unsigned id=f->nid[j];
+            if(!id&&assign)continue;
+            if(id<4||id>=NIDS||used[id])return IFS_FS_CORRUPT;
+            used[id]=1;
+        }
+        for(unsigned j=count;j<NIDS;j++)f->nid[j]=0;
+    }
+    if(assign){
+        unsigned cursor=4;
+        for(unsigned i=0;i<FILES;i++){
+            File *f=s->file+i;
+            if(!f->len)continue;
+            unsigned d=dnodes(blocks(f->size)),count=1+d+(d>2);
+            for(unsigned j=0;j<count;j++)if(!f->nid[j]){
+                while(cursor<NIDS&&used[cursor])cursor++;
+                if(cursor==NIDS)return IFS_FS_NO_SPACE;
+                f->nid[j]=(uint16_t)cursor++;
+            }
+        }
+    }
+    return 0;
+}
 static unsigned ptr_at(const File *f,unsigned k)
 {
     for(unsigned j=0;j<f->count;j++){
@@ -113,7 +151,7 @@ static void root_page(const State *s,uint8_t *p)
 {
     clear_bytes(p,B);unsigned k=entry(p,0,".",1,3);k=entry(p,k,"..",2,3);
     for(unsigned i=0;i<FILES;i++)if(s->file[i].len)
-        k=entry(p,k,s->file[i].name,s->file[i].len,ino(i));
+        k=entry(p,k,s->file[i].name,s->file[i].len,s->file[i].nid[0]);
 }
 static void set_msb(uint8_t *p,unsigned b){p[b/8]|=(uint8_t)(128u>>(b%8));}
 static uint8_t *sit_entry(Image *m,unsigned seg){return m->sit[seg/55]+(seg%55)*74;}
@@ -148,11 +186,11 @@ static int describe(const State *s,Image *m)
     int rc=claim(m,m->data,0);if(rc)return rc;
     for(unsigned i=0;i<FILES;i++){
         const File *f=s->file+i;if(!f->len)continue;
-        unsigned id=ino(i),n=blocks(f->size),direct=dnodes(n);
+        unsigned id=f->nid[0],n=blocks(f->size),direct=dnodes(n);
         if(n>MAX_DATA||f->count>RUNS)return IFS_FS_CORRUPT;
         add_node(m,id,id);m->nfile++;
-        if(direct>2)add_node(m,id+3,id);
-        for(unsigned j=0;j<direct;j++)add_node(m,dnid(id,j),id);
+        if(direct>2)add_node(m,f->nid[3],id);
+        for(unsigned j=0;j<direct;j++)add_node(m,dnid(f,j),id);
         unsigned seen=0;
         for(unsigned j=0;j<f->count;j++){
             Run r=f->run[j];
@@ -171,7 +209,10 @@ static int describe(const State *s,Image *m)
         p32(c+84+4*i,i<3?i:UINT32_MAX);
     }
     p32(c+132,1);p32(c+136,8);p32(c+140,1);p32(c+144,m->nnode);
-    p32(c+148,m->nfile);p32(c+152,ino(FILES));p32(c+156,64);p32(c+160,64);
+    /* Preserve the earlier free-NID hint when it is still available. */
+    unsigned hint=404;
+    while(hint<NIDS&&le32(m->nat+hint*9+5))hint++;
+    p32(c+148,m->nfile);p32(c+152,hint);p32(c+156,64);p32(c+160,64);
     p32(c+164,4092);
     if(s->bank){
         for(unsigned i=0;i<(s->segments+54)/55;i++)set_msb(c+192,i);

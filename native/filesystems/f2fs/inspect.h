@@ -35,9 +35,9 @@ static int decode_state(Volume *v,State *s)
         Find find={.index=k};rc=directory(v,root,&find);
         if(rc==IFS_FS_END)break;
         if(rc)return rc;
-        if(k==FILES||find.id<4||find.id>=ino(FILES)||(find.id-4)%STRIDE||
+        if(k==FILES||find.id<4||find.id>=NIDS||
            !legal(find.found,find.found_length))return IFS_FS_UNSUPPORTED;
-        File *f=s->file+(find.id-4)/STRIDE;
+        File *f=s->file+k;f->nid[0]=(uint16_t)find.id;
         if(f->len)return IFS_FS_CORRUPT;
         for(unsigned j=0;j<FILES;j++)if(s->file[j].len==find.found_length&&
             equal((const uint8_t *)s->file[j].name,(const uint8_t *)find.found,find.found_length))
@@ -46,6 +46,24 @@ static int decode_state(Volume *v,State *s)
         rc=inode(v,find.id,page);if(rc)return rc;
         if(le16(page)!=0100644||le64(page+16)>MAX_DATA*B||page[3])return IFS_FS_UNSUPPORTED;
         f->size=le32(page+16);f->stamp=le32(page+32);
+        unsigned d=dnodes(blocks(f->size));
+        for(unsigned j=0;j<d&&j<2;j++){
+            unsigned id=le32(page+4052+4*j);
+            if(id<4||id>=NIDS)return IFS_FS_CORRUPT;
+            f->nid[1+j]=(uint16_t)id;
+        }
+        if(d>2){
+            unsigned indirect=le32(page+4060);
+            if(indirect<4||indirect>=NIDS)return IFS_FS_CORRUPT;
+            f->nid[3]=(uint16_t)indirect;
+            uint8_t parents[B];
+            rc=node(v,indirect,find.id,parents);if(rc)return rc;
+            for(unsigned j=2;j<d;j++){
+                unsigned id=le32(parents+4*(j-2));
+                if(id<4||id>=NIDS)return IFS_FS_CORRUPT;
+                f->nid[node_offset(j)]=(uint16_t)id;
+            }
+        }
         Window w={.key=0};
         for(unsigned j=0;j<blocks(f->size);j++){
             unsigned b;rc=address_at(v,page,j,&b,&w);if(rc)return rc;
@@ -62,6 +80,7 @@ static int decode_state(Volume *v,State *s)
 static int inspect(Volume *v,State *s)
 {
     int rc=decode_state(v,s);if(rc)return rc;
+    rc=node_table(s,0);if(rc)return rc;
     Image *m=reserve(v,sizeof(*m));if(!m)return IFS_FS_NO_MEMORY;
     rc=describe(s,m);
     if(!rc)rc=page_io(v,v->active_cp,m->cp,1);
