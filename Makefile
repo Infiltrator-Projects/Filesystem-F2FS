@@ -9,7 +9,7 @@ endif
 CFLAGS ?= -O2
 BASE = -std=c11 -Wall -Wextra -Werror -I Libraries/include
 SRC = native/filesystems/f2fs/f2fs.c
-HDR = native/filesystems/f2fs/reader.h Libraries/include/infiltratr/filesystem_session_v2.h
+HDR = $(wildcard native/filesystems/f2fs/*.h) Libraries/include/infiltratr/filesystem_session_v2.h
 .PHONY: all check clean
 all: build/F2FS.so
 build/F2FS.so: $(SRC) $(HDR) Makefile $(BYTE_OBJECT)

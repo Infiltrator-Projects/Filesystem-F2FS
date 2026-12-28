@@ -53,7 +53,7 @@ int main(int argc,char **argv){
  IfsFsModuleApiEntryV2 get=(IfsFsModuleApiEntryV2)dlsym(lib,IFS_FS_COMMON_EXPORT_V2);assert(get);
  const IfsFsModuleApiV2*a=get();assert(ifs_fs_api_v2_valid(a,"f2fs"));
  const IfsFsCoreOpsV2*core=(const void*)ifs_fs_group_v2(a,IFS_FS_GROUP_CORE);
- assert(core&&core->mount&&core->read&&!core->write&&!ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG));
+ assert(core&&core->mount&&core->read&&!core->write&&ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG));
  struct context c={.fd=-1,.bytes=SIZE};
  if(argc>=3){struct stat st;c.fd=open(argv[2],O_RDONLY);assert(c.fd>=0&&!fstat(c.fd,&st)&&st.st_size>0);c.bytes=(uint64_t)st.st_size;}
  else {image=calloc(1,SIZE);assert(image);}
@@ -76,6 +76,16 @@ int main(int argc,char **argv){
     assert(fd>=0&&read(fd,expected,sizeof(expected))==(ssize_t)sizeof(expected)&&!close(fd));
     assert(core->stat(v,"/proof.bin",&e)==0&&e.size_bytes==sizeof(expected)&&e.type==IFS_FS_ENTRY_FILE);
     assert(core->read(v,"/proof.bin",0,actual,sizeof(actual))==0&&!memcmp(actual,expected,sizeof(actual)));
+    const IfsFsDefragOpsV2 *d=(const void *)ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG);
+    uint64_t logical=0;
+    for(uint64_t index=0;;index++){
+     uint32_t used=99;IfsFsExtentV2 e;
+     int r=d->map(v,"/proof.bin",index,&e,1,&used);
+     if(r==IFS_FS_END){assert(!used&&logical==sizeof expected);break;}
+     assert(!r&&used==1&&e.logical_offset==logical&&e.length&&e.length<=sizeof expected-logical);
+     assert(pread(c.fd,actual,e.length,(off_t)e.physical_offset)==(ssize_t)e.length);
+     assert(!memcmp(actual,expected+logical,e.length));logical+=e.length;
+    }
     assert(core->read(v,"/proof.bin",4093,actual,101)==0&&!memcmp(actual,expected+4093,101));
     assert(core->stat(v,"/sub/note.txt",&e)==0&&e.size_bytes==5);
     assert(core->read(v,"/sub/note.txt",0,actual,5)==0&&!memcmp(actual,"hello",5));

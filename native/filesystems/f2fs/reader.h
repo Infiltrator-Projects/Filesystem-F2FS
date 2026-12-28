@@ -115,25 +115,43 @@ static int inode(const Volume*v,uint32_t id,uint8_t*p)
 }
 static unsigned xattrs(const uint8_t*p){return (p[3]&5u)?50u:0u;}
 static unsigned inline_capacity(const uint8_t*p){return (922u-xattrs(p))*4u;}
-/* Ordinary inode/direct-node mappings. Higher indirection is explicitly
- * refused in this bounded reader; absent data pointers are real holes. */
-static int mapping(const Volume*v,const uint8_t*i,uint64_t k,uint32_t*address)
+/* The two direct nodes are followed by two indirect roots, each naming
+ * up to 1018 direct nodes. Verify both owner and native node offset. The
+ * window belongs to this call only, so remounts cannot reuse a stale NID. */
+typedef struct {unsigned key;uint8_t page[B];} Window;
+static int address_at(const Volume*v,const uint8_t*i,uint64_t k,uint32_t*address,Window*w)
 {
  unsigned direct=923u-xattrs(i);*address=0;
  if(i[3]&6u)return IFS_FS_UNSUPPORTED;
  if(k<direct)*address=le32(i+360+(unsigned)k*4u);
- else {
-  k-=direct;if(k>=2036u)return IFS_FS_UNSUPPORTED;
-  uint32_t which=(uint32_t)(k/1018u),nid=le32(i+4052+which*4u);
-  if(!nid)return IFS_FS_OK;
-  uint8_t p[B];int rc=node(v,nid,le32(i+4072),p);if(rc)return rc;
-  if((le32(p+4080)>>3)!=which+1u)return IFS_FS_CORRUPT;
-  *address=le32(p+(unsigned)(k%1018u)*4u);
+ else{
+  k-=direct;
+  if(k>=(2u+2u*1018u)*1018u)return IFS_FS_UNSUPPORTED;
+  unsigned which=(unsigned)(k/1018u),key=which+1u;
+  if(w->key!=key){
+   unsigned id,owner=le32(i+4072),offset=key;
+   if(which<2u)id=le32(i+4052+which*4u);
+   else{
+    unsigned tree=(which-2u)/1018u,slot=(which-2u)%1018u;
+    unsigned root=le32(i+4060+tree*4u),parent=3u+tree*1019u;
+    if(!root)return 0;
+    int rc=node(v,root,owner,w->page);if(rc)return rc;
+    if((le32(w->page+4080)>>3)!=parent)return IFS_FS_CORRUPT;
+    id=le32(w->page+slot*4u);offset=parent+1u+slot;
+   }
+   if(!id){clear_bytes(w->page,B);w->key=key;return 0;}
+   int rc=node(v,id,owner,w->page);if(rc)return rc;
+   if((le32(w->page+4080)>>3)!=offset)return IFS_FS_CORRUPT;
+   w->key=key;
+  }
+  *address=le32(w->page+(unsigned)(k%1018u)*4u);
  }
  if(*address==0xffffffffu||*address==0xfffffffeu)return IFS_FS_UNSUPPORTED;
  if(*address&&!main_block(v,*address,0))return IFS_FS_CORRUPT;
- return IFS_FS_OK;
+ return 0;
 }
+static int mapping(const Volume*v,const uint8_t*i,uint64_t k,uint32_t*address)
+{Window w={.key=0};return address_at(v,i,k,address,&w);}
 static int file_read(const Volume*v,const uint8_t*i,uint64_t off,void*dst,uint32_t n)
 {
  uint64_t size=le64(i+16);uint8_t*p=dst;
@@ -144,8 +162,9 @@ static int file_read(const Volume*v,const uint8_t*i,uint64_t off,void*dst,uint32
   if(n)copy_bytes(dst,i+364+(unsigned)off,n);
   return IFS_FS_OK;
  }
+ Window window={.key=0};
  while(n){
-  uint32_t address;int rc=mapping(v,i,off/B,&address);if(rc)return rc;
+  uint32_t address;int rc=address_at(v,i,off/B,&address,&window);if(rc)return rc;
   unsigned skip=(unsigned)(off%B),take=B-skip;if(take>n)take=n;
   if(!address)clear_bytes(p,take);
   else {rc=read_bytes(v->h,(uint64_t)address*B+skip,p,take);if(rc)return rc;}
