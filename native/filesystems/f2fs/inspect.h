@@ -114,16 +114,14 @@ static int mount_volume(const IfsFsHostRuntimeV2 *h,void **out,IfsFsVolumeInfoV2
     *out=NULL;
     if(atomic_flag_test_and_set(&opening))return IFS_FS_BUSY;
     int writer=!(h->capabilities&IFS_FS_HOST_READ_ONLY);
-    int shared=!(h->capabilities&IFS_FS_HOST_EXCLUSIVE);
     void *raw=NULL;
     int rc=conflict(writer)?IFS_FS_BUSY:load_volume(h,&raw,info);
     Volume *v=raw;
-    if(!rc&&(writer||shared)){
+    if(!rc&&writer){
         v->state=reserve(v,sizeof(State));
         if(!v->state)rc=IFS_FS_NO_MEMORY;
         else{
             rc=inspect(v,v->state);
-            if(shared&&rc&&rc!=IFS_FS_NO_MEMORY&&rc!=IFS_FS_IO_ERROR)rc=IFS_FS_ACCESS;
         }
     }
     if(!rc)rc=ifs_fs_session_publish_v2(&sessions,&v->session,v,out);
