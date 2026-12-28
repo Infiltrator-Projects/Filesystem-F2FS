@@ -31,5 +31,3 @@ static int file_map(void *handle,const char *path,uint64_t first,IfsFsExtentV2 *
 done:
     ifs_fs_session_return_v2(&sessions,&v->session);return rc;
 }
-static const IfsFsDefragOpsV2 defrag_ops={
-    .header={2,sizeof(defrag_ops),IFS_FS_GROUP_DEFRAG,0,IFS_FS_DEFRAG_MAP},.map=file_map};

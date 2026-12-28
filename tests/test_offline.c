@@ -103,6 +103,51 @@ int main(int argc,char **argv)
     CHECK(!memcmp(got,src,sizeof(got)));
     CHECK(!vol->check(mount,0,&count)&&!count);
     CHECK(!core->unmount(mount));
+    const IfsFsDefragOpsV2 *d=(const void *)ifs_fs_group_v2(api,IFS_FS_GROUP_DEFRAG);
+    CHECK(d&&d->recover&&d->plan&&d->verify&&d->execute);
+    const char *path="/long-filename-across-slots.bin";
+    for(unsigned policy=0;policy<=10;policy+=10){
+        for(unsigned fault=1;fault<=5;fault++){
+            CHECK(!core->mount(&h,&mount,&info));
+            CHECK(!core->write(mount,path,4093,"ABCDEF",6));
+            void *plan=NULL;uint64_t moved=0;
+            CHECK(!d->plan(mount,"/",policy,&plan)&&plan);
+            CHECK(core->write(mount,path,0,"X",1)==IFS_FS_BUSY);
+            CHECK(d->verify(mount,plan)==IFS_FS_BUSY);
+            if(fault<=4){
+                m.fail_flush=fault;
+                CHECK(d->execute(mount,plan,&moved)==IFS_FS_IO_ERROR&&!m.fail_flush);
+            }else{
+                CHECK(!d->execute(mount,plan,&moved)&&moved>=sizeof(src));
+                CHECK(!d->verify(mount,plan));
+                IfsFsExtentV2 range[2];unsigned n=0;
+                CHECK(!d->map(mount,path,0,range,2,&n)&&n==1&&range->length==sizeof(src));
+            }
+            d->release_plan(mount,plan);
+            CHECK(d->verify(mount,plan)==IFS_FS_INVALID);
+            CHECK(!core->unmount(mount));
+            CHECK(!core->mount(&h,&mount,&info));
+            CHECK(!d->recover(mount,0,&count)&&count==(fault<=3));
+            CHECK(!d->recover(mount,0,&count)&&!count);
+            CHECK(!vol->check(mount,0,&count)&&!count);
+            CHECK(!core->read(mount,path,0,got,sizeof(got))&&!memcmp(got,src,sizeof(got)));
+            CHECK(!core->read(mount,"/blocker",0,got,4)&&!memcmp(got,"KEEP",4));
+            CHECK(!core->unmount(mount));
+        }
+        printf("F2FS sector %u policy %u four interruption points, three repairs PASS\n",m.sector,policy);
+    }
+    CHECK(!core->mount(&h,&mount,&info));
+    CHECK(!core->create(mount,"/tail",IFS_FS_ENTRY_FILE));
+    CHECK(!core->write(mount,"/tail",0,src,8192));
+    CHECK(!core->truncate(mount,"/tail",511));
+    CHECK(!core->write(mount,"/tail",65536,"Z",1));
+    CHECK(!core->read(mount,"/tail",0,got,65537)&&!memcmp(got,src,511)&&got[65536]=='Z');
+    for(unsigned i=511;i<65536;i++)CHECK(!got[i]);
+    CHECK(!core->remove(mount,"/tail"));
+    CHECK(!core->unmount(mount));
+    CHECK(!core->mount(&ro,&mount,&info));
+    CHECK(core->read(mount,"/tail",0,got,1)==IFS_FS_NOT_FOUND);
+    CHECK(!core->unmount(mount));
     printf("F2FS paired checkpoint format and ownership validation sector %u PASS\n",m.sector);
     result=0;
 done:
