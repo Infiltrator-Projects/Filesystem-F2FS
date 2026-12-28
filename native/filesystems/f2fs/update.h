@@ -138,7 +138,7 @@ static int replace(Volume *v,unsigned i,uint64_t at,const uint8_t *src,
             unsigned b=ptr_at(old,logical);
             if(!b){rc=IFS_FS_CORRUPT;break;}
             rc=disk_block(v,b,page);if(rc)break;
-            if(hi>old->size)clear_bytes(page+old->size-lo,hi-old->size);
+            if(hi>old->size)clear_bytes(page+(old->size-lo),hi-old->size);
         }else clear_bytes(page,B);
         if(n&&lo<at+n&&hi>at){
             uint64_t a=lo>at?lo:at,z=hi<at+n?hi:at+n;

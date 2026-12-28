@@ -109,14 +109,25 @@ int main(int argc,char **argv)
     for(unsigned policy=0;policy<=10;policy+=10){
         for(unsigned fault=1;fault<=5;fault++){
             CHECK(!core->mount(&h,&mount,&info));
-            CHECK(!core->write(mount,path,4093,"ABCDEF",6));
+            /* Replacing the same two blocks twice may naturally join
+             * the original neighbours. Split only a contiguous file,
+             * then require two actual physical runs before injection. */
+            IfsFsExtentV2 initial[2];unsigned used=0;
+            CHECK(!d->map(mount,path,0,initial,2,&used));
+            if(used==1){
+                CHECK(!core->write(mount,path,8388608,src+8388608,4096));
+                CHECK(!d->map(mount,path,0,initial,2,&used));
+            }
+            CHECK(used==2);
             void *plan=NULL;uint64_t moved=0;
             CHECK(!d->plan(mount,"/",policy,&plan)&&plan);
             CHECK(core->write(mount,path,0,"X",1)==IFS_FS_BUSY);
             CHECK(d->verify(mount,plan)==IFS_FS_BUSY);
             if(fault<=4){
                 m.fail_flush=fault;
-                CHECK(d->execute(mount,plan,&moved)==IFS_FS_IO_ERROR&&!m.fail_flush);
+                int rc=d->execute(mount,plan,&moved);
+                if(rc!=IFS_FS_IO_ERROR||m.fail_flush)fprintf(stderr,"policy=%u fault=%u remaining=%u rc=%d\n",policy,fault,m.fail_flush,rc);
+                CHECK(rc==IFS_FS_IO_ERROR&&!m.fail_flush);
             }else{
                 CHECK(!d->execute(mount,plan,&moved)&&moved>=sizeof(src));
                 CHECK(!d->verify(mount,plan));
