@@ -12,6 +12,8 @@ typedef struct {
  const IfsFsHostRuntimeV2*h;
  uint32_t main,segments,sit,nat,sit_blocks,nat_blocks;
  uint64_t user,valid,version;
+ unsigned active_cp,dirty;
+ void *state,*plan;
  uint8_t cp[B],nat_j[507],sit_j[507];
  uint8_t *maps;
 } Volume;
@@ -230,12 +232,15 @@ static int query_volume(void*p,IfsFsVolumeInfoV2*info)
  info->total_bytes=v->h->volume_bytes;info->free_bytes=(v->user-v->valid)*B;return IFS_FS_OK;
 }
 static void destroy(Volume*v)
-{if(v->maps)v->h->release(v->h->context,v->maps);v->h->release(v->h->context,v);}
-static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info)
+{if(v->plan)v->h->release(v->h->context,v->plan);
+ if(v->state)v->h->release(v->h->context,v->state);
+ if(v->maps)v->h->release(v->h->context,v->maps);
+ v->h->release(v->h->context,v);}
+static int load_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*info)
 {
  if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
  *out=NULL;
- if((h->capabilities&(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))!=(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
+
  uint32_t variant;int rc=identify(h,&variant);if(rc)return rc;
  uint8_t s[3072],other[3072],a[B],b[B];
  rc=read_bytes(h,1024,s,sizeof(s));if(rc)return rc;
@@ -259,6 +264,7 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*i
  clear_bytes(v,sizeof(*v));ifs_fs_session_copy_host_v2(&v->runtime, h);
  v->h=&v->runtime;v->main=le32(s+92);v->segments=segments;
  v->sit=le32(s+80);v->nat=le32(s+84);v->sit_blocks=sit;v->nat_blocks=nat;
+ v->active_cp=cp;v->dirty=(x||y)?1:0;
  v->user=le64(c+8);v->valid=le64(c+16);v->version=le64(c);copy_bytes(v->cp,c,B);
  v->maps=h->allocate(h->context,(size_t)segments*65u);
  if(!v->maps){destroy(v);return IFS_FS_NO_MEMORY;}
@@ -267,7 +273,7 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*i
  if(!rc){Find f={.index=UINT32_MAX};rc=directory(v,root,&f);if(rc==IFS_FS_END)rc=0;}
  if(rc){destroy(v);return rc;}
  rc = query_volume(v, info);
-    if (!rc) rc = ifs_fs_session_publish_v2(&sessions, &v->session, v, out);
+    if (!rc) *out=v;
     if (rc) destroy(v);
     return rc;
 }
@@ -365,4 +371,3 @@ static int mounted_query(void *handle, IfsFsVolumeInfoV2 *out)
     return rc;
 }
 
-static const IfsFsVolumeOpsV2 volume_ops={.header={2,sizeof(IfsFsVolumeOpsV2),IFS_FS_GROUP_VOLUME,0,IFS_FS_VOLUME_QUERY},.query=mounted_query};

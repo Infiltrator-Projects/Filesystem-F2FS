@@ -21,9 +21,14 @@ endif
 build/test_f2fs: tests/test_f2fs.c Libraries/tests/filesystem_reader_lifetime.h
 	mkdir -p build
 	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl -pthread
-check: all build/test_f2fs
+build/test_offline: tests/test_offline.c Makefile
+	mkdir -p build
+	$(CC) $(BASE) $(CFLAGS) -o $@ $< -ldl
+check: all build/test_f2fs build/test_offline
 	test "$$(nm -D --defined-only build/F2FS.so | awk '{print $$3}')" = infiltrator_filesystem_api_v2
 	build/test_f2fs ./build/F2FS.so
+	@set -e; d=$$(mktemp -d); trap 'rm -rf "$$d"' EXIT; \
+	for s in 512 4096; do build/test_offline ./build/F2FS.so "$$d/test-$$s.img" $$s; done
 clean:
 	rm -rf build
 

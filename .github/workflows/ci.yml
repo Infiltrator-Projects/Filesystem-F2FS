@@ -46,6 +46,17 @@ jobs:
           sha256sum build/foreign.img > build/populated-before
           build/test_f2fs ./build/F2FS.so build/foreign.img build/tree/proof.bin
           sha256sum -c build/populated-before
+      - name: Check provider-formatted media independently with f2fs-tools
+        run: |
+          set -euo pipefail
+          for s in 512 4096; do
+            img="build/own-$s.img"
+            build/test_offline ./build/F2FS.so "$img" "$s"
+            cp --sparse=always "$img" "$img.fsck"
+            fsck.f2fs -f "$img.fsck" 2>&1 | tee "$img.log"
+            grep -q 'FSCK' "$img.log"
+            ! grep -E '\[Fail\]|\[ASSERT\]|\[FIX\]|\[ERROR\]' "$img.log"
+          done
       - name: Sanitizer qualification
         run: |
           make clean
