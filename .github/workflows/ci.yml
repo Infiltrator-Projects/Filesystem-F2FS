@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: F2FS Common V2 recognition qualification
+name: F2FS Common V2 qualification
 on:
   push:
     branches: [main]
@@ -55,15 +55,78 @@ jobs:
             cp --sparse=always "$img" "$img.fsck"
             fsck.f2fs -f "$img.fsck" 2>&1 | tee "$img.log"
             grep -q 'FSCK' "$img.log"
-            ! grep -E '\[Fail\]|\[ASSERT\]|\[FIX\]|\[ERROR\]' "$img.log"
+            if grep -E '\[Fail\]|\[ASSERT\]|\[FIX\]|\[ERROR\]' "$img.log"; then exit 1; fi
           done
       - name: Sanitizer qualification
         run: |
           make clean
           make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
 
+  media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Libraries
+          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          path: Libraries
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Defragmenter
+          ref: 8c258ea4aa5eb0961a244509be7c7c6a00f64570
+          submodules: recursive
+          path: consumer
+          persist-credentials: false
+      - name: Exercise the extracted package with the actual Defragmenter media worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends f2fs-tools
+          sh scripts/build-release.sh portable dist
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          dpkg-deb -x "dist/infiltrator-filesystem-f2fs_$(cat VERSION)_amd64.deb" "$work"
+          export IFS_TEST_MODULE_PARENT="$work/System"
+          module="$IFS_TEST_MODULE_PARENT/Filesystems/F2FS.so"
+          cmp build/F2FS.so "$module"
+          bash tests/check-single-driver.sh "$module"
+          sha256sum "$module"
+          cd consumer/defragger
+          common=$PWD/shared/infiltratr-common
+          sed "s/@DEFRAGMENTER_PACKAGE_VERSION@/$(cat VERSION)/" src/core/version.h.in > "$work/version.h"
+          # The consumer's testing switch selects a private module directory.
+          # All corpus, mutation and interruption code is the upstream worker.
+          cc -O2 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -DIFS_MODULE_TESTING \
+            -Itest_media -Inative -Isrc/core -I"$work" -I"$common/include" \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            tests/test_test_media_raw.c tests/test_media_catalogue_fixture.c \
+            test_media/test_media_{raw,core,common_v2,reserved}.c \
+            native/filesystem_module_host.c src/core/ld_*.c \
+            "$common"/src/{arithmetic,core,token,posix,posix_io,posix_path,filesystem_module_loader,format,escape,posix_numeric}.c \
+            -o "$work/media" -lpthread -lcrypto -ldl -lm
+          for op in preflight preflight-corpus; do "$work/media" "$op" f2fs; done
+          for op in qualify-create verify verify-corruption qualify-defrag; do
+            "$work/media" "$op" f2fs "$work/corpus.img"
+          done
+          "$work/media" qualify-create f2fs "$work/growth.img"
+          "$work/media" qualify-growth f2fs "$work/growth.img"
+          for img in "$work/corpus.img" "$work/growth.img"; do
+            cp --sparse=always "$img" "$work/oracle.img"
+            fsck.f2fs -f "$work/oracle.img" 2>&1 | tee "$work/check.log"
+            grep -q 'other corrupted bugs.*\[Ok' "$work/check.log"
+            if grep -E '\[Fail\]|\[ASSERT\]|\[FIX\]|\[ERROR\]' "$work/check.log"; then exit 1; fi
+          done
+          "$work/media" preflight-mutations f2fs
+          "$work/media" qualify-recovery f2fs
+
   publish:
-    needs: recognition
+    needs: [recognition, media]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -129,4 +192,4 @@ jobs:
           test ! -e "$package_root/$pdf"
           test ! -e "$package_root/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "F2FS v$version" --notes "Bounded clean conventional single-device F2FS read-only Common V2 provider. NAT/SIT shadow and journal selection, ordinary and inline directories, file reads and live allocation accounting. Independent formatter, independently populated payload and sanitizer tests passed. Higher indirection, extra attributes, encryption/compression, recovery, mutation and physical BOOT not qualified." "dist/$deb" "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "F2FS v$version" --notes "Standalone F2FS with bounded offline formatting and updates, indirect data nodes, defragmentation and dual checkpoint recovery. Includes independent fsck.f2fs verification and extracted media tests. Physical boot, multi-device and encrypted volumes remain unverified." "dist/$deb" "$run"
