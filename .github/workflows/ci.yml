@@ -44,6 +44,7 @@ jobs:
           printf hello > build/tree/sub/note.txt
           sload.f2fs -f build/tree build/foreign.img
           sha256sum build/foreign.img > build/populated-before
+          python3 tests/inspect_geometry.py build/foreign.img
           build/test_f2fs ./build/F2FS.so build/foreign.img build/tree/proof.bin
           sha256sum -c build/populated-before
       - name: Check provider-formatted media independently with f2fs-tools

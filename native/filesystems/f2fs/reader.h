@@ -260,7 +260,10 @@ static int load_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*in
  int y=checkpoint(h,(uint64_t)cp+512u,main,b,writing);
  if(y&&y!=IFS_FS_CORRUPT)return y;
  if(x&&y)return IFS_FS_CORRUPT;
- if(!x&&!y){
+ /* Linux reads the first pack on a version tie. sload.f2fs may leave
+  * two different valid packs at one version. A writer needs a unique
+  * ordering before it can discard a previous generation. */
+ if(writing&&!x&&!y){
   uint64_t delta=le64(b)-le64(a);
   if(delta==(UINT64_C(1)<<63)||(!delta&&!equal(a,b,B)))return IFS_FS_CORRUPT;
  }

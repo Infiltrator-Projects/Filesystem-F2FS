@@ -16,13 +16,31 @@ with open(sys.argv[1],"rb") as fp:
     assert s==block(1)[1024:]
     total=word(s,68)
     first=word(s,76)
-    cp=max([first,first+512],key=lambda x: qword(block(x),0))
-    c=block(cp)
-    end=block(cp+word(c,136)-1)
-    assert qword(c,0)==qword(end,0)
-    for p in (c,end):
-        assert word(p,164)==4092
-        assert (zlib.crc32(p[:4092],0xf2f52010^0xffffffff)^0xffffffff)==word(p,4092)
+    def valid(page):
+        if word(page, 164) != 4092:
+            return False
+        crc = zlib.crc32(page[:4092], 0xf2f52010 ^ 0xffffffff)
+        return (crc ^ 0xffffffff) == word(page, 4092)
+
+    packs = []
+    for start in (first, first + 512):
+        head = block(start)
+        length = word(head, 136)
+        tail = block(start + length - 1) if 3 <= length <= 512 else None
+        ok = valid(head) and tail is not None and valid(tail) and head[:8] == tail[:8]
+        print("Pack", start, "version", qword(head, 0), "valid", ok)
+        if ok:
+            packs.append((start, head))
+    if not packs:
+        raise ValueError("no CRC-verified checkpoint pair")
+    cp, c = packs[0]
+    if len(packs) == 2:
+        delta = (qword(packs[1][1], 0) - qword(c, 0)) % (1 << 64)
+        if 0 < delta < (1 << 63):
+            cp, c = packs[1]
+        elif not delta:
+            print("Equal checkpoint versions, identical bodies", c == packs[1][1])
+    print("Selected", cp)
     print("Geometry",struct.unpack_from("<IHH7IQ18I",s),word(s,2180))
     print("Commit",struct.unpack_from("<QQQIII8I8H8I8H9IQ16B",c))
     print("Journal",block(cp+word(c,140))[:43].hex())
