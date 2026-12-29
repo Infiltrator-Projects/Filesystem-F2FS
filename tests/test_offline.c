@@ -11,11 +11,23 @@
 #include <sys/random.h>
 #include <sys/wait.h>
 #include <time.h>
-typedef struct {int fd;uint32_t sector;uint64_t bytes;unsigned writes,fail_flush;} Media;
+typedef struct {int fd;uint32_t sector;uint64_t bytes;unsigned writes,fail_flush,fail_read_block;} Media;
+static void reseal(uint8_t *page)
+{
+    uint32_t crc=0xf2f52010u;
+    for(unsigned i=0;i<4092;i++){
+        crc^=page[i];
+        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);
+    }
+    for(unsigned i=0;i<4;i++)page[4092+i]=(uint8_t)(crc>>(8*i));
+}
 static int rd(void *ctx,uint64_t at,void *p,uint32_t n)
 {
     Media *m=ctx;
     if(at%m->sector || n%m->sector || n>m->sector || at>m->bytes || n>m->bytes-at)return -1;
+    if(m->fail_read_block&&at/4096==m->fail_read_block){
+        m->fail_read_block=0;return -1;
+    }
     return pread(m->fd,p,n,(off_t)at)==(ssize_t)n?0:-1;
 }
 static int wr(void *ctx,uint64_t at,const void *p,uint32_t n)
@@ -82,6 +94,41 @@ int main(int argc,char **argv)
     IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
     void *mount=NULL,*other=NULL;
     CHECK(!vol->format(&h,variant,"TEST",0));
+    /* Fail the first read of each pack header and commit page exactly
+     * once. A repeat read might succeed, but must not hide the error. */
+    const unsigned cp_blocks[]={512,519,1024,1031};
+    unsigned original_writes=m.writes;
+    for(unsigned k=0;k<4;k++){
+        for(unsigned reader=0;reader<2;reader++){
+            m.fail_read_block=cp_blocks[k];
+            CHECK(core->mount(reader?&ro:&h,&mount,&info)==IFS_FS_IO_ERROR);
+            CHECK(!m.fail_read_block&&!mount&&m.writes==original_writes);
+        }
+    }
+    printf("F2FS one-shot checkpoint I/O faults without writes, sector %u PASS\n",m.sector);
+    uint8_t saved[4096],modified[4096],newest[4096];
+    off_t head=512*4096,tail=519*4096;
+    CHECK(pread(m.fd,saved,4096,head)==4096);
+    CHECK(pread(m.fd,newest,4096,1024*4096)==4096);
+    CHECK(pread(m.fd,modified,4096,tail)==4096&&!memcmp(modified,saved,4096));
+    /* Keep the version and a valid CRC, but change the free segment count. */
+    modified[32]^=1;reseal(modified);
+    CHECK(pwrite(m.fd,modified,4096,tail)==4096);
+    CHECK(core->mount(&h,&mount,&info)==IFS_FS_UNSUPPORTED&&!mount);
+    CHECK(m.writes==original_writes);
+    /* Two individually complete packs must still be orderable. */
+    memcpy(modified,saved,4096);memcpy(modified,newest,8);reseal(modified);
+    CHECK(memcmp(modified,newest,4096));
+    for(unsigned step=0;step<2;step++){
+        if(step){modified[7]^=0x80;reseal(modified);}
+        CHECK(pwrite(m.fd,modified,4096,head)==4096);
+        CHECK(pwrite(m.fd,modified,4096,tail)==4096);
+        CHECK(core->mount(&h,&mount,&info)==IFS_FS_CORRUPT&&!mount);
+        CHECK(m.writes==original_writes);
+    }
+    CHECK(pwrite(m.fd,saved,4096,head)==4096);
+    CHECK(pwrite(m.fd,saved,4096,tail)==4096);
+    printf("F2FS conflicting checkpoint refusal without writes, sector %u PASS\n",m.sector);
     CHECK(!core->mount(&h,&mount,&info));
     CHECK(core->mount(&ro,&other,&info)==IFS_FS_BUSY&&!other);
     CHECK(vol->format(&h,variant,NULL,0)==IFS_FS_BUSY);

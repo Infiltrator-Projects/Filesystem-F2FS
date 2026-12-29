@@ -241,18 +241,29 @@ static int load_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*in
  if(!out||!info||info->structure_bytes<sizeof(*info)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
  *out=NULL;
 
- uint32_t variant;int rc=identify(h,&variant);if(rc)return rc;
+ int rc;
  uint8_t s[3072],other[3072],a[B],b[B];
  rc=read_bytes(h,1024,s,sizeof(s));if(rc)return rc;
  rc=read_bytes(h,5120,other,sizeof(other));if(rc)return rc;
- if(sb(s,h->volume_bytes)||sb(other,h->volume_bytes)||!equal(s+8,other+8,116))return IFS_FS_UNSUPPORTED;
+ int ps=sb(s,h->volume_bytes),os=sb(other,h->volume_bytes);
+ if(ps&&os)return ps==IFS_FS_NOT_FOUND?os:ps;
+ if(ps||os)return IFS_FS_UNSUPPORTED;
+ if(!equal(s+8,other+8,116))return IFS_FS_CORRUPT;
  if(le32(s+1664)||le32(s+2180)&~0x804u||s[2201])return IFS_FS_UNSUPPORTED;
  uint32_t cp=le32(s+76),segments=le32(s+68);uint64_t main=(uint64_t)segments*512u;
  if(segments>MAIN_MAX)return IFS_FS_UNSUPPORTED;
- int x=checkpoint(h,cp,main),y=checkpoint(h,cp+512u,main);
+ /* Select from the exact bytes whose CRCs were verified. Only proven
+  * on-disk damage can put a surviving pack into the recovery path. */
+ int writing=!(h->capabilities&IFS_FS_HOST_READ_ONLY);
+ int x=checkpoint(h,cp,main,a,writing);
+ if(x&&x!=IFS_FS_CORRUPT)return x;
+ int y=checkpoint(h,(uint64_t)cp+512u,main,b,writing);
+ if(y&&y!=IFS_FS_CORRUPT)return y;
  if(x&&y)return IFS_FS_CORRUPT;
- if(!x){rc=read_bytes(h,(uint64_t)cp*B,a,B);if(rc)return rc;}
- if(!y){rc=read_bytes(h,(uint64_t)(cp+512u)*B,b,B);if(rc)return rc;}
+ if(!x&&!y){
+  uint64_t delta=le64(b)-le64(a);
+  if(delta==(UINT64_C(1)<<63)||(!delta&&!equal(a,b,B)))return IFS_FS_CORRUPT;
+ }
  const uint8_t*c=a;
  /* Unsigned subtraction implements the native wrap-aware version order. */
  if(x||(!y&&le64(b)!=le64(a)&&(le64(b)-le64(a))< (UINT64_C(1)<<63))){c=b;cp+=512u;}

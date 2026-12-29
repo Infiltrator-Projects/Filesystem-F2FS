@@ -46,9 +46,10 @@ static int sb(const uint8_t *p, uint64_t media)
         return IFS_FS_CORRUPT;
     return IFS_FS_OK;
 }
-static int checkpoint(const IfsFsHostRuntimeV2 *h,uint64_t start,uint64_t main)
+static int checkpoint(const IfsFsHostRuntimeV2 *h,uint64_t start,uint64_t main,
+                      uint8_t p[4096],int writing)
 {
-    uint8_t p[4096],q[4096]; int rc=read_bytes(h,start*4096u,p,sizeof(p));
+    uint8_t q[4096]; int rc=read_bytes(h,start*4096u,p,4096u);
     if(rc) return rc;
     uint32_t off=le32(p+164), n=le32(p+136), summary=le32(p+140);
     if(off<192u || off>4092u || n<3u || n>512u || !summary || summary>=n-1u ||
@@ -60,7 +61,11 @@ static int checkpoint(const IfsFsHostRuntimeV2 *h,uint64_t start,uint64_t main)
     off=le32(q+164);
     if(off<192u || off>4092u || le64(q)!=le64(p)) return IFS_FS_CORRUPT;
     c=crc32(MAGIC,q,off); if(off<4092u)c=crc32(c,q+off+4u,4092u-off);
-    return c==le32(q+off)?IFS_FS_OK:IFS_FS_CORRUPT;
+    if(c!=le32(q+off))return IFS_FS_CORRUPT;
+    /* A matching version with two valid but different bodies is not an
+     * interrupted pack. Never replace it by recovering the other pack. */
+    if(writing&&!equal(p,q,4096u))return IFS_FS_UNSUPPORTED;
+    return IFS_FS_OK;
 }
 static int identify(const IfsFsHostRuntimeV2 *h,uint32_t *variant)
 {
@@ -72,7 +77,8 @@ static int identify(const IfsFsHostRuntimeV2 *h,uint32_t *variant)
     const uint8_t *p=x?b:a;
     if(!x&&!y && (!equal(a+8,b+8,100)||!equal(a+108,b+108,16))) return IFS_FS_CORRUPT;
     uint64_t cp=le32(p+76), main=(uint64_t)le32(p+68)*512u;
-    x=checkpoint(h,cp,main); y=checkpoint(h,cp+512u,main);
+    uint8_t page[4096];
+    x=checkpoint(h,cp,main,page,0); y=checkpoint(h,cp+512u,main,page,0);
     if(x&&y)return x==IFS_FS_IO_ERROR||y==IFS_FS_IO_ERROR?IFS_FS_IO_ERROR:IFS_FS_CORRUPT;
     *variant=1; return IFS_FS_OK;
 }
