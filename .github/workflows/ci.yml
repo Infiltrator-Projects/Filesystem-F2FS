@@ -93,7 +93,7 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           dpkg-deb -x "dist/filesystem-f2fs_$(cat VERSION)_amd64.deb" "$work"
-          export IFS_TEST_MODULE_PARENT="$work/System"
+          export IFS_TEST_MODULE_PARENT="$work/System/Libraries"
           module="$IFS_TEST_MODULE_PARENT/Filesystems/F2FS.so"
           cmp build/F2FS.so "$module"
           bash tests/check-single-driver.sh "$module"
@@ -165,8 +165,8 @@ jobs:
           chmod +x "$run"
           "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
           deb="filesystem-f2fs_${version}_amd64.deb"
-          pdf="System/Resources/Documentation/Filesystem-F2FS.pdf"
-          so="System/Filesystems/F2FS.so"
+          pdf="System/Resources/Manuals/Filesystems/F2FS.pdf"
+          so="System/Libraries/Filesystems/F2FS.so"
           for package in "dist/$deb" "$work/native/$deb"; do
             test "$(dpkg-deb -f "$package" Package)" = 'filesystem-f2fs'
             test "$(dpkg-deb -f "$package" Version)" = "$version"

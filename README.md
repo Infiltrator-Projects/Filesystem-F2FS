@@ -44,6 +44,6 @@ The tests exercise foreign mkfs.f2fs and sload.f2fs media, independent raw exten
 
 This release does not cover arbitrary foreign writes, encryption, compression, multi-device or zoned media, double-indirect file data, general roll-forward replay, physical boot or a full native operating-system exchange.
 
-The package installs `/System/Filesystems/F2FS.so` and `/System/Resources/Documentation/Filesystem-F2FS.pdf`. [Historical read qualification](https://github.com/Infiltrator-Projects/Filesystem-F2FS/actions/runs/46131738008) and [earlier release](https://github.com/Infiltrator-Projects/Filesystem-F2FS/releases/tag/v0.1.1).
+The package installs `/System/Libraries/Filesystems/F2FS.so` and `/System/Resources/Manuals/Filesystems/F2FS.pdf`. [Historical read qualification](https://github.com/Infiltrator-Projects/Filesystem-F2FS/actions/runs/46131738008) and [earlier release](https://github.com/Infiltrator-Projects/Filesystem-F2FS/releases/tag/v0.1.1).
 
 [Manual](docs/F2FS.pdf) · [Technical reference](docs/F2FS-TECHNICAL-REFERENCE.md) · [Migration status](MIGRATION_STATUS.md) · [Common V2](https://github.com/Infiltrator-Projects/Libraries)
